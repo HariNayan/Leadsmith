@@ -605,3 +605,12 @@ table.seq-table td:nth-child(4) { width: 1%; }
 .prompt-box { white-space: pre-wrap; word-break: break-word; max-height: 46vh; overflow: auto; padding: 12px 14px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--subtle); font-size: 12.5px; line-height: 1.55; color: var(--text); }
 .prompt-box.brief { max-height: 30vh; border-color: var(--primary); background: var(--bg); font-size: 13px; }
+
+/* Campaigns */
+.camp-item { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 9px; background: var(--subtle); }
+.camp-item .field input, .camp-item .field textarea { background: var(--bg); }
+.camp-item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.camp-item-head b { font-size: 13px; }
+.two-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.camp-results { padding: 18px 0 4px; }
+@media (max-width: 720px) { .two-fields { grid-template-columns: 1fr; } }

@@ -159,6 +159,17 @@ CREATE TABLE IF NOT EXISTS rejected (
     reason      TEXT NOT NULL,
     created_at  TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS campaigns (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'draft',
+    config      TEXT NOT NULL DEFAULT '{}',
+    proposal    TEXT,
+    launched_at TEXT,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
 """
 
 ACCOUNT_STATUSES = ("new", "researched", "ready", "contacted", "replied", "meeting", "won", "lost", "disqualified")
@@ -200,6 +211,8 @@ MIGRATIONS = {
     ("contacts", "extra_emails"): "ALTER TABLE contacts ADD COLUMN extra_emails TEXT",
     ("contacts", "resume_after"): "ALTER TABLE contacts ADD COLUMN resume_after TEXT",
     ("drafts", "tags"): "ALTER TABLE drafts ADD COLUMN tags TEXT",
+    ("accounts", "campaign_id"): "ALTER TABLE accounts ADD COLUMN campaign_id INTEGER",
+    ("jobs", "campaign_id"): "ALTER TABLE jobs ADD COLUMN campaign_id INTEGER",
 }
 
 

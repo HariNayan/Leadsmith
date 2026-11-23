@@ -16,7 +16,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.utilities.types import Image
 from mcp_types import TextContent
 
-from . import compliance, config, db, lint, mailer, schedule, templates
+from . import campaigns, compliance, config, db, lint, mailer, schedule, templates
 from .brain import read_brain, write_brain
 from . import brain, decks
 from .providers import emails, hn, news, places, registries, startups, website, yc, youtube
@@ -607,7 +607,7 @@ def render_step_template(contact_id: int, step: int) -> dict:
 def save_draft(contact_id: int, step: int, body: str, subject: str | None = None,
                channel: Literal["email", "linkedin"] = "email", send_after_days: int | None = None,
                attach_deck: bool = False,
-               opener: Literal["gap", "person", "news", "other"] | None = None) -> dict:
+               opener: Literal["gap", "person", "news", "other"] | None = None, angle: str | None = None) -> dict:
     """Save one step of a sequence for a contact as a draft for the user to review. Runs lint_email automatically.
 
     Args:
@@ -621,6 +621,8 @@ def save_draft(contact_id: int, step: int, body: str, subject: str | None = None
                      the body say a deck is attached.
         opener: step 1 only, how the email opens: gap (what's missing or weak), person (something about them),
                 news (their own news) or other. Used to learn which openings get replies.
+        angle: step 1 of a campaign only: the name of the campaign angle this email follows, exactly as the campaign
+               gives it. The campaign's results are broken down by it.
     """
     contact = db.get_contact(contact_id)
     if not contact:
@@ -637,6 +639,7 @@ def save_draft(contact_id: int, step: int, body: str, subject: str | None = None
         return {"error": "There's no PDF deck for this account to attach. Call save_deck first (and check it rendered "
                          "as a PDF), or save the email without attach_deck and without mentioning an attachment."}
     account = db.dossier(contact["domain"]) or {}
+    campaign = campaigns.get(account["campaign_id"]) if account.get("campaign_id") else None
     fixed = any(t["step"] == step and t["mode"] == "fixed" for t in templates.customised())
     others, first_email = ([] if fixed else db.other_bodies(contact_id, step, channel)), None
     if step > 1:
@@ -644,12 +647,18 @@ def save_draft(contact_id: int, step: int, body: str, subject: str | None = None
                             for d in c["drafts"] if d["step"] == 1 and d["channel"] == channel), None)
     result = lint.check(subject, body, step, account.get("name"), contact.get("first_name"), attached=bool(attach_deck),
                         style=(config.get("EMAIL_STYLE") or "idea_menu").strip(), others=others,
-                        first_email=first_email, ask=lint.ask_setting())
+                        first_email=first_email, ask=None if campaign else lint.ask_setting())  # a campaign has its own asks
     offer = brain.account_offer(account)
     if step == 1 and channel == "email" and not fixed and offer and not brain.pitches(f"{subject or ''} {body}", offer):
         result["issues"].append({"level": "FAIL", "rule": "offer", "message": (
             f"Doesn't pitch the lead offer, \"{offer['core']}\". Email 1 sells that offer, made specific to them; "
             "other services can come up later.")})
+        result["fails"] += 1
+        result["ok"] = False
+    avoided = campaigns.subject_problem(campaign, subject) if step == 1 and channel == "email" else None
+    if avoided:
+        result["issues"].append({"level": "FAIL", "rule": "subject", "message": (
+            f"The subject contains \"{avoided}\", which this campaign says to avoid. Write a subject about this person.")})
         result["fails"] += 1
         result["ok"] = False
     delay = send_after_days if send_after_days is not None else {1: 0, 2: 3}.get(step, 7)
@@ -658,7 +667,8 @@ def save_draft(contact_id: int, step: int, body: str, subject: str | None = None
     except ValueError as exc:
         return {"error": str(exc)}
     tags = {"opener": opener or "other", "ask": lint.ask_kind(body) or "none", "deck": bool(attach_deck),
-            "style": (config.get("EMAIL_STYLE") or "idea_menu").strip()} if step == 1 and channel == "email" else None
+            "style": (config.get("EMAIL_STYLE") or "idea_menu").strip(),
+            **({"angle": angle.strip()[:80]} if campaign and angle and angle.strip() else {})}         if step == 1 and channel == "email" else None
     with db.connect() as conn:
         conn.execute("UPDATE drafts SET attach_deck = ?, tags = ? WHERE id = ?",
                      (int(bool(attach_deck)), json.dumps(tags) if tags else None, draft["id"]))
@@ -931,12 +941,33 @@ AGENT_BLOCKED = ("review_drafts", "send_approved_emails")
 aren't offered at all (on top of each engine's own tool blocking)."""
 
 
+@mcp.tool()
+def campaign_propose(campaign_id: int, fields: dict) -> dict:
+    """Suggest the fields of an email campaign from the user's own document. The user reviews the suggestion in the
+    dashboard and saves it themselves; this never changes the campaign's saved fields.
+
+    Args:
+        campaign_id: the campaign you were given
+        fields: {"offer": str, "audience": str, "angles": [{"name", "fits", "subject", "body"}],
+                 "follow_ups": [{"name", "body", "wait_days"}] (at most 2), "proof": [str], "asks": [str],
+                 "avoid_subjects": [str], "rules": str}. Leave out what the document doesn't say.
+    """
+    try:
+        saved = campaigns.propose(campaign_id, fields)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    return {"suggested": True, "angles": len(saved["angles"]), "follow_ups": len(saved["follow_ups"]),
+            "proof": len(saved["proof"]), "asks": len(saved["asks"])}
+
+
 SCOPES = {
     # A deck run reads what's saved and writes ideas and the deck: nothing else (no contacts, accounts or emails).
     "deck": {"leadsmith_status", "brain_read", "get_account", "list_pipeline", "save_ideas", "save_deck",
              "quality_check"},
     # Filling the profile from the user's answers: it can only suggest files, which the user reviews and saves.
     "profile": {"leadsmith_status", "brain_read", "brain_propose"},
+    # Turning the user's own campaign document into suggested form fields: nothing else.
+    "campaign": {"leadsmith_status", "campaign_propose"},
 }
 
 

@@ -59,6 +59,7 @@ src/leadsmith/
   mailer.py       Gmail SMTP send, IMAP reply + bounce detection, daily limit, warm-up, bounce guard
   lint.py         Mechanical email checks (FAIL / WARN) run on every draft
   brain.py        Business-profile files, offers, profile questions, "enhance my request"
+  campaigns.py    Campaigns: the user's offer, audience, angles, proof and rules -> writer playbook, results
   templates.py    User's fixed email templates: {placeholders}, [First Name] normalisation, render()
   decks.py        Personal PDF decks: slide normalising, HTML render, headless Chrome/Edge -> PDF
   schedule.py     Prospect time zone guess, sending window, business-day maths
@@ -105,7 +106,7 @@ Human approves in UI  --->  mailer.send_approved()  --SMTP-->  Gmail     mailer.
 ## 5. Data model (db.py)
 
 Tables: `accounts` (PK `domain`), `signals`, `contacts`, `drafts`, `events`, `suppression`, `decks`, `jobs`, `ideas`,
-`step_templates`, `cache`, `rejected`. Migrations are an additive `MIGRATIONS` dict (column -> `ALTER TABLE`), run
+`step_templates`, `cache`, `rejected`, `campaigns`. `accounts.campaign_id` and `jobs.campaign_id` link to a campaign. Migrations are an additive `MIGRATIONS` dict (column -> `ALTER TABLE`), run
 once per process in `_migrate()`. **Only add columns; never rename or drop.** Tests and real users have old DBs.
 
 - Account statuses: new, researched, ready, contacted, replied, meeting, won, lost, disqualified.
@@ -131,6 +132,7 @@ click only). Each is async; MCP tool wrappers live in `server.py`. Respect rate 
 Discovery: `find_yc_companies`, `find_startups`, `find_hn_hiring`, `search_news`, `scan_website`, `get_open_jobs`,
 `email_candidates`, `find_emails_on_page`, `find_youtube_creators`, `youtube_channel`, `youtube_video_frames`,
 `find_business_address`, `geocode`, `company_registry_lookup`, `github_profile`.
+Campaign form: `campaign_propose` (fill-from-document runs only; the user reviews the suggestion).
 Saving: `save_account`, `save_signal`, `save_contact`, `save_draft`, `save_reply_draft`, `save_ideas`, `save_deck`,
 `save_rejected`, `suppress`, `update_status`. Reading and checks: `leadsmith_status`, `brain_read`, `list_pipeline`,
 `get_account`, `list_drafts`, `check_known`, `quality_check`, `source_stats`, `lint_email`, `render_step_template`,
@@ -204,9 +206,23 @@ what email 1 pitches; `lint` / `save_draft` fail an email that does not pitch th
   slide, rendered by the machine's Chrome/Edge to PDF. Blank or placeholder slides are refused. The PDF is attached to
   the email at send time.
 
+## 12b. Campaigns (campaigns.py)
+
+A campaign is **user-entered data, never code**: offer (one sentence), audience, up to 6 first-email *angles*
+(name, when it fits, subject pattern, body pattern with `[blanks]`), up to 2 follow-ups, approved proof, asks, subjects
+to avoid, free-text rules. Nothing about any business may be hardcoded here (a test checks the generated playbook for
+leaked words). Flow: `POST /api/campaigns/{id}/launch` -> `jobs.start("find_buyers", {campaign_id})` -> the chain tags
+every saved account with `campaign_id` (`campaigns.tag`, first campaign wins) -> `jobs._campaign_line` puts
+`campaigns.playbook()` into the write / ideas / rewrite prompts (the offer and proof only for decks) and
+`_offer_line` stands down so company.md's offer doesn't compete. `save_draft(angle=...)` records the angle in
+`drafts.tags`; `campaigns.stats` reports leads, sent, replies, opt-outs, bounces and reply rate per angle.
+`save_draft` also fails a subject the campaign says to avoid and skips the global EMAIL_ASK check. A sequence stays
+at 3 emails (`templates.STEPS`), hence at most 2 follow-ups. Fill-from-document is a `campaign` job whose only tool
+is `campaign_propose`; the result sits in `campaigns.proposal` until the user clicks Use or Discard.
+
 ## 13. Frontend (web/)
 
-Single-page, hash routes: `#/home`, `#/business`, `#/leads`, `#/review`, `#/outreach`, `#/activity`, `#/settings`.
+Single-page, hash routes: `#/home`, `#/campaigns` (list, and `?id=N` editor), `#/business`, `#/leads`, `#/review`, `#/outreach`, `#/activity`, `#/settings`.
 Plain JS with template literals and one `render()` per page. Every API call sends `X-Leadsmith-Client: 1`. `index()` in
 `dashboard.py` appends `?v=<mtime>` to assets, so no manual cache busting. If a page is newer than the running server
 the UI says to restart Leadsmith. **Restart the dashboard after any Python change**; it does not hot-reload.

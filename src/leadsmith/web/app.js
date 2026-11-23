@@ -12,6 +12,7 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 const ICONS = {
   home: '<path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v11h13V9"/><path d="M10 20v-5h4v5"/>',
+  rocket: '<path d="M5 15c-1.2 1-1.6 4-1.6 4s3-.4 4-1.6c.6-.7.6-1.8-.1-2.4A1.9 1.9 0 0 0 5 15z"/><path d="m10.5 14-2.5-2.5A19 19 0 0 1 9.8 8 11 11 0 0 1 19.5 3c.1 2.4-.6 6.2-5 9.2a19 19 0 0 1-3.3 1.8z"/><path d="M8 11.5H4.2s.5-2.6 1.7-3.4c1.4-.9 4.1 0 4.1 0"/><path d="M12.5 16v3.8s2.6-.5 3.4-1.7c.9-1.4 0-4.1 0-4.1"/>',
   building: '<rect x="4.5" y="3.5" width="15" height="17" rx="1.5"/><path d="M9 7.5h1M14 7.5h1M9 11h1M14 11h1M9 14.5h1M14 14.5h1M10.5 20.5v-3h3v3"/>',
   inbox: '<path d="M3.5 13h5l1.5 2.5h4l1.5-2.5h5"/><path d="M6 5h12l2.5 8v6a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-6z"/>',
   send: '<path d="M20.5 3.5 10 14"/><path d="m20.5 3.5-6.5 17-4-6.5-6.5-4z"/>',
@@ -1808,6 +1809,260 @@ function templateModal({ steps, placeholders, step: startStep, onSaved }) {
 }
 
 // ── Settings ───────────────────────────────────────────────────────────
+// ── Campaigns: one offer, one audience and your own wording, launched as a unit ─────────────────────────
+// Everything on this page is the user's own text. The server turns it into instructions for the writer; nothing
+// about any business is built in.
+const CAMPAIGN_LIMITS = { angles: 6, followUps: 2 };
+
+function campaignMissing(w) {
+  const out = [];
+  if (!w.name.trim()) out.push("a name");
+  if (!w.offer.trim()) out.push("what you're offering");
+  if (!w.audience.trim()) out.push("who to find");
+  if (!w.angles.some((a) => a.subject.trim() && a.body.trim())) out.push("one first-email angle with a subject and a body");
+  return out;
+}
+
+const campaignSummary = (s) => [
+  s.leads ? plural(s.leads, "lead") : "No leads yet",
+  s.to_review ? `${s.to_review} to review` : "",
+  s.sent ? `${s.sent} sent` : "",
+  s.replied ? plural(s.replied, "reply", "replies") : "",
+].filter(Boolean).join(" · ");
+
+async function campaignList() {
+  const { campaigns } = await api("/api/campaigns");
+  setTop("rocket", "Campaigns", "", `<button class="btn primary" id="camp-new">${icon("plus", "sm")}New campaign</button>`);
+  const newCampaign = () => modal({
+    title: "New campaign", art: "rocket",
+    intro: "A campaign is one offer for one kind of lead, with your own wording for the emails. You can fill it in by hand or paste your own playbook and let the agent fill the form.",
+    body: `<label class="field">Campaign name<input type="text" id="cn-name" placeholder="e.g. Spring outreach to local clinics"></label>`,
+    confirm: "Create campaign",
+    onConfirm: async (root) => {
+      const name = $("#cn-name", root).value.trim();
+      if (!name) throw new Error("Give the campaign a name.");
+      const c = await api("/api/campaigns", { method: "POST", body: { name } });
+      location.hash = `#/campaigns?id=${c.id}`;
+    },
+  });
+  main.innerHTML = campaigns.length ? `<div class="page"><div class="card"><div class="list">${campaigns.map((c) => `
+      <a href="#/campaigns?id=${c.id}"><span class="logo">${icon("rocket", "sm")}</span>
+        <div class="grow"><div style="font-weight:550">${esc(c.name)}</div><div class="s">${esc(c.config.offer || "No offer written yet")}</div></div>
+        <div class="s" style="text-align:right">${esc(campaignSummary(c.stats))}</div>
+        ${c.status === "launched" ? badge("running", "Launched", false) : c.ready ? badge("approved", "Ready", false) : badge("drafted", "Draft", false)}
+        ${icon("chevron", "sm")}</a>`).join("")}</div></div></div>`
+    : `<div class="page"><div class="empty"><div class="art">${icon("rocket")}</div><h3>Launch your first campaign</h3>
+        <p>Describe the offer, who to find and how you like to write to them. Leadsmith finds the leads, builds their decks and writes each email in your own words. You review everything before it is sent.</p>
+        <button class="btn primary" id="camp-new-2">${icon("plus", "sm")}New campaign</button></div></div>`;
+  $("#camp-new").onclick = newCampaign;
+  const second = $("#camp-new-2");
+  if (second) second.onclick = newCampaign;
+}
+
+async function campaignEditor(id) {
+  const c = await api(`/api/campaigns/${id}`);
+  const cfg = c.config;
+  // The working copy: every field is kept here as it's typed, so adding or removing a block never loses text.
+  const w = {
+    name: c.name, offer: cfg.offer, audience: cfg.audience, count: cfg.count, rules: cfg.rules,
+    angles: cfg.angles.map((a) => ({ ...a })), followUps: cfg.follow_ups.map((f) => ({ ...f })),
+    proof: cfg.proof.join("\n"), asks: cfg.asks.join("\n"), avoid: cfg.avoid_subjects.join("\n"),
+  };
+  let launched = c.status === "launched", proposal = c.proposal, fill = c.fill, stats = c.stats, timer = null;
+  const payload = () => ({
+    name: w.name,
+    config: { offer: w.offer, audience: w.audience, count: Number(w.count) || 10, rules: w.rules, angles: w.angles,
+              follow_ups: w.followUps, proof: w.proof, asks: w.asks, avoid_subjects: w.avoid },
+  });
+  const save = async () => {
+    const r = await api(`/api/campaigns/${id}`, { method: "PUT", body: payload() });
+    w.name = r.name; stats = r.stats;
+    return r;
+  };
+
+  const angleBlock = (a, i) => `<div class="camp-item" data-block="angle-${i}">
+      <div class="camp-item-head"><b>Angle ${i + 1}</b><button class="btn sm ghost" data-del-angle="${i}">${icon("x", "sm")}Remove</button></div>
+      <label class="field">Name<input type="text" data-list="angles" data-i="${i}" data-k="name" value="${esc(a.name)}" placeholder="e.g. They post often"></label>
+      <label class="field">Use it when<input type="text" data-list="angles" data-i="${i}" data-k="fits" value="${esc(a.fits)}" placeholder="the kind of lead this opening suits"></label>
+      <label class="field">Subject<input type="text" data-list="angles" data-i="${i}" data-k="subject" value="${esc(a.subject)}" placeholder="your [specific topic]"></label>
+      <label class="field">Email<textarea rows="9" data-list="angles" data-i="${i}" data-k="body" placeholder="Hi [First Name],&#10;&#10;...">${esc(a.body)}</textarea></label></div>`;
+  const followBlock = (f, i) => `<div class="camp-item">
+      <div class="camp-item-head"><b>Follow-up ${i + 1}</b><button class="btn sm ghost" data-del-follow="${i}">${icon("x", "sm")}Remove</button></div>
+      <div class="two-fields"><label class="field">Name<input type="text" data-list="followUps" data-i="${i}" data-k="name" value="${esc(f.name)}" placeholder="e.g. A new idea"></label>
+      <label class="field">Send after (days from email 1)<input type="number" min="1" max="60" data-list="followUps" data-i="${i}" data-k="wait_days" value="${esc(f.wait_days || "")}" placeholder="${i ? 7 : 3}"></label></div>
+      <label class="field">Email<textarea rows="7" data-list="followUps" data-i="${i}" data-k="body">${esc(f.body)}</textarea></label></div>`;
+  const set = (title, blurb, body) => `<div class="set"><div><h3>${title}</h3>${blurb ? `<p>${blurb}</p>` : ""}</div><div class="fields">${body}</div></div>`;
+  const text = (key, label, help, rows = 3, ph = "") => `<label class="field">${label}${help ? `<span class="help">${help}</span>` : ""}<textarea rows="${rows}" data-key="${key}" placeholder="${esc(ph)}">${esc(w[key])}</textarea></label>`;
+
+  const resultsCard = () => {
+    const s = stats;
+    if (!launched && !s.leads) return "";
+    const stat = (label, value, foot = "") => `<div class="card stat"><div class="label">${label}</div><div class="value">${value}</div>${foot ? `<div class="foot">${foot}</div>` : ""}</div>`;
+    const rate = s.sent ? `${Math.round((s.replied / s.sent) * 100)}% of sent` : "";
+    const angles = s.by_angle.length ? `<div class="card" style="margin-top:12px"><div class="card-head">${icon("activity")}Replies by angle</div><div class="table-wrap"><table>
+        <thead><tr><th>Angle</th><th class="tnum">Sent</th><th class="tnum">Replies</th><th class="tnum">Reply rate</th></tr></thead><tbody>${s.by_angle.map((a) => `<tr><td>${esc(a.angle)}</td><td class="tnum">${a.sent}</td><td class="tnum">${a.replied}</td><td class="tnum">${a.sent ? Math.round((a.replied / a.sent) * 100) : 0}%</td></tr>`).join("")}</tbody></table></div></div>` : "";
+    return `<div class="camp-results"><div class="stats">${stat("Leads found", s.leads, plural(s.people, "person", "people"))}${stat("Emails to review", s.to_review, s.approved ? `${s.approved} approved` : "")}${stat("Sent", s.sent)}${stat("Replies", s.replied, rate)}</div>
+      <p class="help" style="margin:10px 0 0">${s.opted_out ? plural(s.opted_out, "opt-out") + " · " : ""}${s.bounced ? plural(s.bounced, "bounce") + " · " : ""}${s.meetings ? plural(s.meetings, "meeting") + " · " : ""}Opens aren't counted; replies are what matter. <a href="#/review">Review emails</a></p>${angles}</div>`;
+  };
+  const banner = () => {
+    if (proposal) {
+      return `<div class="callout blue">${icon("sparkles")}<div><b>Your document is read.</b> The agent suggests ${plural(proposal.angles.length, "angle")}, ${plural(proposal.follow_ups.length, "follow-up")}${proposal.proof.length ? `, ${plural(proposal.proof.length, "proof line")}` : ""} and the offer and audience it found. Nothing is changed until you use it, and you can edit everything after.</div>
+        <button class="btn" data-proposal="discard">Discard</button><button class="btn primary" data-proposal="use">Use the suggestion</button></div>`;
+    }
+    if (fill && ["queued", "running"].includes(fill.status)) return `<div class="callout blue"><span class="spin" aria-label="working"></span><div><b>Reading your document…</b> This takes a minute or two. You can keep editing; the suggestion appears here. <a href="#/activity">View run</a></div></div>`;
+    if (fill && ["failed", "cancelled"].includes(fill.status)) return `<div class="callout red">${icon("alert")}<div><b>The agent couldn't read your document.</b> ${esc((fill.result || "").slice(0, 240))} Try again, or fill the form by hand.</div></div>`;
+    return "";
+  };
+
+  const draw = () => {
+    const y = main.scrollTop;
+    const missing = campaignMissing(w);
+    setTop("rocket", "Campaigns", esc(w.name),
+      `<a class="btn ghost" href="#/campaigns"><span style="display:inline-flex;transform:rotate(180deg)">${icon("chevron", "sm")}</span>All campaigns</a><button class="btn" id="camp-dup">${icon("copy", "sm")}Duplicate</button><button class="btn danger" id="camp-del">${icon("x", "sm")}Delete</button><button class="btn" id="camp-save">Save changes</button><button class="btn primary" id="camp-launch">${icon("rocket", "sm")}${launched ? "Find more leads" : "Launch campaign"}</button>`);
+    main.innerHTML = `<div class="page settings">
+      <div id="camp-banner" style="display:grid;gap:10px">${banner()}</div>
+      ${missing.length ? `<div class="callout">${icon("alert")}<div><b>To launch, add:</b> ${missing.map(esc).join(", ")}.</div></div>` : ""}
+      ${resultsCard()}
+      ${set("Campaign name", "", `<label class="field">Name<input type="text" data-key="name" value="${esc(w.name)}"></label>`)}
+      ${set("Start from your own playbook", "Already have the wording written down? Paste it and an agent fills this form from it. You review the result and change anything.",
+        `<label class="field">Paste your playbook, notes or example emails
+            <textarea rows="6" id="camp-doc" placeholder="Paste text here. A .txt or .md file works too."></textarea></label>
+          <div class="actions"><button class="btn" id="camp-file">${icon("upload", "sm")}Load a text file</button><input type="file" id="camp-file-input" accept=".txt,.md,.markdown,.html,.eml,text/plain" hidden>
+          <button class="btn" id="camp-fill">${icon("sparkles", "sm")}Fill the form from this</button></div>
+          <p class="help" style="margin:0">For a PDF, copy its text and paste it here.</p>`)}
+      ${set("Your offer", "What the person gets, in one plain sentence. Every email and deck in this campaign sells this.",
+        text("offer", "What are you offering?", "", 3, "e.g. We handle X for Y so they get Z"))}
+      ${set("Who to find", "Describe the kind of lead, where they are and what shows they could use your offer. The agent searches free public sources for them.",
+        `${text("audience", "Who should the agent look for?", "", 5, "The kind of lead, where, and what shows they need it")}
+         <label class="field">How many leads to find<input type="number" min="1" max="100" data-key="count" value="${esc(w.count)}"></label>`)}
+      ${set("First-email angles", "Different openings for different kinds of lead. Write the email the way you would, with [blanks] for what is specific to each person. The writer picks the angle that fits each lead and fills the blanks with a real detail about them, so no two emails are identical.",
+        `${w.angles.map(angleBlock).join("")}<div class="actions"><button class="btn" id="camp-add-angle" ${w.angles.length >= CAMPAIGN_LIMITS.angles ? "disabled" : ""}>${icon("plus", "sm")}Add an angle</button></div>`)}
+      ${set("Follow-ups", `Sent only when there has been no reply, and each should add something new. Up to ${CAMPAIGN_LIMITS.followUps}; an email sequence here is the first email plus two follow-ups.`,
+        `${w.followUps.map(followBlock).join("")}<div class="actions"><button class="btn" id="camp-add-follow" ${w.followUps.length >= CAMPAIGN_LIMITS.followUps ? "disabled" : ""}>${icon("plus", "sm")}Add a follow-up</button></div>`)}
+      ${set("Proof you can use", "Real clients, results or examples you can back up. The writer cites only these. Leave it empty and the emails claim no clients or results.",
+        text("proof", "One per line", "", 4, "We created [what] for [client]"))}
+      ${set("Asks and subjects", "How each email ends, and subject lines the writer must stay away from. The email check rejects an avoided subject.",
+        `${text("asks", "Asks the writer can use (one per line)", "", 3, "Want 3 ideas based on your recent posts?")}${text("avoid", "Subjects to avoid (one per line)", "", 3, "Quick question")}`)}
+      ${set("Rules for the writer", "Anything else the writer must follow: tone, a personalization checklist, what never to say.",
+        text("rules", "Your rules", "", 5, ""))}
+    </div>`;
+    main.scrollTop = y;
+    wire();
+  };
+
+  const collectText = () => { // what's typed in the document box isn't part of the campaign: keep it across a redraw
+    const box = $("#camp-doc");
+    return box ? box.value : "";
+  };
+  const redraw = () => { const doc = collectText(); draw(); if (doc) $("#camp-doc").value = doc; };
+
+  const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+  const watchFill = () => {
+    stop();
+    timer = setInterval(async () => {
+      if (state.page !== "campaigns" || !$("#camp-banner")) return stop();
+      try {
+        const fresh = await api(`/api/campaigns/${id}`);
+        proposal = fresh.proposal; fill = fresh.fill;
+        $("#camp-banner").innerHTML = banner();
+        wireBanner();
+        if (proposal || !fill || !["queued", "running"].includes(fill.status)) stop();
+      } catch { /* the server may be busy: try again next tick */ }
+    }, 4000);
+  };
+
+  const useProposal = async () => {
+    const p = proposal;
+    for (const key of ["offer", "audience", "rules"]) if (p[key]) w[key] = p[key];
+    if (p.angles.length) w.angles = p.angles.map((a) => ({ ...a }));
+    if (p.follow_ups.length) w.followUps = p.follow_ups.map((f) => ({ ...f }));
+    if (p.proof.length) w.proof = p.proof.join("\n");
+    if (p.asks.length) w.asks = p.asks.join("\n");
+    if (p.avoid_subjects.length) w.avoid = p.avoid_subjects.join("\n");
+    await api(`/api/campaigns/${id}/proposal`, { method: "DELETE" });
+    proposal = null;
+    redraw();
+    toast("Filled in from your document. Check it, then save.");
+  };
+  const wireBanner = () => $$("[data-proposal]").forEach((b) => (b.onclick = async () => {
+    try {
+      if (b.dataset.proposal === "use") return await useProposal();
+      await api(`/api/campaigns/${id}/proposal`, { method: "DELETE" });
+      proposal = null; $("#camp-banner").innerHTML = banner();
+    } catch (e) { fail(e); }
+  }));
+
+  function wire() {
+    // Every field writes straight into the working copy.
+    main.oninput = (e) => {
+      const t = e.target;
+      if (t.dataset.list) w[t.dataset.list][Number(t.dataset.i)][t.dataset.k] = t.value;
+      else if (t.dataset.key) w[t.dataset.key] = t.value;
+    };
+    $$("[data-del-angle]").forEach((b) => (b.onclick = () => { w.angles.splice(Number(b.dataset.delAngle), 1); redraw(); }));
+    $$("[data-del-follow]").forEach((b) => (b.onclick = () => { w.followUps.splice(Number(b.dataset.delFollow), 1); redraw(); }));
+    $("#camp-add-angle").onclick = () => { w.angles.push({ name: "", fits: "", subject: "", body: "" }); redraw(); };
+    $("#camp-add-follow").onclick = () => { w.followUps.push({ name: "", body: "", wait_days: "" }); redraw(); };
+    $("#camp-save").onclick = async () => { try { await save(); toast("Campaign saved."); redraw(); } catch (e) { fail(e); } };
+    $("#camp-dup").onclick = async () => {
+      try { await save(); const copy = await api(`/api/campaigns/${id}/duplicate`, { method: "POST" }); stop(); location.hash = `#/campaigns?id=${copy.id}`; toast("Copied. Change what you want to test."); } catch (e) { fail(e); }
+    };
+    $("#camp-del").onclick = () => modal({
+      title: "Delete this campaign?", art: "x", danger: true, confirm: "Delete campaign",
+      intro: "Its leads and emails stay where they are; they just no longer belong to a campaign. Emails already sent are not affected.",
+      onConfirm: async () => { await api(`/api/campaigns/${id}`, { method: "DELETE" }); stop(); location.hash = "#/campaigns"; },
+    });
+    $("#camp-file").onclick = () => $("#camp-file-input").click();
+    $("#camp-file-input").onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try { $("#camp-doc").value = await file.text(); toast(`Loaded ${esc(file.name)}. Press Fill the form.`); } catch (err) { fail(err); }
+    };
+    $("#camp-fill").onclick = async () => {
+      const document_ = $("#camp-doc").value.trim();
+      if (document_.length < 40) return fail(new Error("Paste your playbook, notes or an example email first."));
+      try {
+        if (!(await ensureEngine())) return;
+        const r = await api(`/api/campaigns/${id}/fill`, { method: "POST", body: { document: document_ } });
+        state.jobsSeen[r.job.id] = "running";
+        proposal = null; fill = { id: r.job.id, status: "running" };
+        $("#camp-banner").innerHTML = banner();
+        watchFill(); refreshOverview();
+      } catch (e) { fail(e); }
+    };
+    $("#camp-launch").onclick = async () => {
+      const missing = campaignMissing(w);
+      if (missing.length) return fail(new Error(`Add ${missing.join(", ")} first.`));
+      try { await save(); } catch (e) { return fail(e); }
+      modal({
+        title: launched ? "Find more leads for this campaign" : "Launch this campaign", art: "rocket",
+        intro: "The agent finds leads that fit, researches them, builds a deck for each and writes their emails in your angles. <b>Nothing is sent</b>: every email waits in Review for you.",
+        body: `<label class="field">How many leads<input type="number" min="1" max="100" id="camp-count" value="${esc(w.count)}"></label>`,
+        confirm: launched ? "Find more" : "Launch",
+        onConfirm: async (root) => {
+          if (!(await ensureEngine())) return true;
+          const count = Number($("#camp-count", root).value) || 10;
+          const r = await api(`/api/campaigns/${id}/launch`, { method: "POST", body: { count } });
+          state.jobsSeen[r.job.id] = "running";
+          launched = true;
+          toast(`Started “${esc(r.job.title)}”. <a href="#/activity">View run</a>`, "ok", 7000);
+          refreshOverview();
+          redraw();
+        },
+      });
+    };
+    wireBanner();
+  }
+
+  draw();
+  if (fill && ["queued", "running"].includes(fill.status)) watchFill();
+}
+
+PAGES.campaigns = async () => {
+  const id = Number(new URLSearchParams((location.hash.split("?")[1] || "")).get("id")) || null;
+  return id ? campaignEditor(id) : campaignList();
+};
+
 PAGES.settings = async () => {
   const [s, tpl] = await Promise.all([api("/api/settings"), api("/api/templates")]);
   const f = s.settings;

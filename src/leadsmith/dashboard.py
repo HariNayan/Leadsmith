@@ -24,7 +24,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import compliance, config, db, decks, engines, jobs, lint, mailer, templates
+from . import campaigns, compliance, config, db, decks, engines, jobs, lint, mailer, templates
 from .brain import BRAIN_FILES, read_brain, suggest_searches, write_brain
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -706,6 +706,88 @@ async def contact_apply_templates(request: Request) -> Response:
     return ok({"applied": applied, "needs_ai": needs_ai, "skipped": skipped, "empty": empty})
 
 
+# ── campaigns ───────────────────────────────────────────────────────────
+
+def _campaign_view(campaign: dict[str, Any]) -> dict[str, Any]:
+    """One campaign for the page: its fields, what's still missing, its results, and its document-fill run."""
+    with db.connect() as conn:
+        fill = db.one(conn.execute(
+            "SELECT id, status, substr(result, 1, 600) AS result FROM jobs WHERE kind = 'campaign' AND campaign_id = ?"
+            " ORDER BY id DESC LIMIT 1", (campaign["id"],)))
+    return {**campaign, "stats": campaigns.stats(campaign["id"]),
+            "problems": campaigns.problems(campaign["name"], campaign["config"]), "fill": fill}
+
+
+def _campaign(request: Request) -> dict[str, Any]:
+    found = campaigns.get(int(request.path_params["id"]))
+    if not found:
+        raise ApiError("Unknown campaign", 404)
+    return found
+
+
+async def list_campaigns(request: Request) -> Response:
+    return ok({"campaigns": campaigns.listing()})
+
+
+async def create_campaign(request: Request) -> Response:
+    data = await body(request)
+    return ok(_campaign_view(campaigns.create(str(data.get("name") or ""), data.get("config"))))
+
+
+async def get_campaign(request: Request) -> Response:
+    return ok(_campaign_view(_campaign(request)))
+
+
+async def put_campaign(request: Request) -> Response:
+    current = _campaign(request)
+    data = await body(request)
+    return ok(_campaign_view(campaigns.save(current["id"], data.get("name"), data.get("config", current["config"]))))
+
+
+async def delete_campaign(request: Request) -> Response:
+    campaigns.delete(_campaign(request)["id"])
+    return ok({"deleted": True})
+
+
+async def duplicate_campaign(request: Request) -> Response:
+    return ok(_campaign_view(campaigns.duplicate(_campaign(request)["id"])))
+
+
+async def launch_campaign(request: Request) -> Response:
+    """Find leads for the campaign, then build their decks and write their emails with the campaign's own playbook.
+    Nothing is sent: every email waits in Review for you."""
+    campaign = _campaign(request)
+    missing = campaigns.problems(campaign["name"], campaign["config"])
+    if missing:
+        raise ApiError(" ".join(missing))
+    key = _require_engine()
+    data = await body(request)
+    try:
+        count = max(1, min(100, int(data.get("count") or campaign["config"]["count"])))
+    except (TypeError, ValueError):
+        raise ApiError("How many leads must be a number.") from None
+    job = jobs.start("find_buyers", {"count": count, "focus": campaigns.brief(campaign["name"], campaign["config"]),
+                                     "campaign_id": campaign["id"]}, key, _connected["engine"])
+    campaigns.mark_launched(campaign["id"])
+    return ok({"job": job, "count": count})
+
+
+async def fill_campaign(request: Request) -> Response:
+    """An agent reads the user's own document and suggests the form's fields; the user reviews them."""
+    campaign = _campaign(request)
+    key = _require_engine()
+    data = await body(request)
+    campaigns.clear_proposal(campaign["id"])
+    job = jobs.start("campaign", {"campaign_id": campaign["id"], "document": data.get("document")}, key,
+                     _connected["engine"])
+    return ok({"job": job})
+
+
+async def clear_campaign_proposal(request: Request) -> Response:
+    campaigns.clear_proposal(_campaign(request)["id"])
+    return ok({"cleared": True})
+
+
 async def contact_reply_kind(request: Request) -> Response:
     """Correct how a reply was read: an automatic answer (the sequence resumes, via Review) or a real person."""
     kind = str((await body(request)).get("kind") or "")
@@ -1004,6 +1086,15 @@ def create_app(port: int = 4600):
         Route("/api/contacts/{id:int}/apply-templates", _wrap(contact_apply_templates), methods=["POST"]),
         Route("/api/contacts/{id:int}/status", _wrap(contact_status), methods=["POST"]),
         Route("/api/contacts/{id:int}/reply-kind", _wrap(contact_reply_kind), methods=["POST"]),
+        Route("/api/campaigns", _wrap(list_campaigns)),
+        Route("/api/campaigns", _wrap(create_campaign), methods=["POST"]),
+        Route("/api/campaigns/{id:int}", _wrap(get_campaign)),
+        Route("/api/campaigns/{id:int}", _wrap(put_campaign), methods=["PUT"]),
+        Route("/api/campaigns/{id:int}", _wrap(delete_campaign), methods=["DELETE"]),
+        Route("/api/campaigns/{id:int}/duplicate", _wrap(duplicate_campaign), methods=["POST"]),
+        Route("/api/campaigns/{id:int}/launch", _wrap(launch_campaign), methods=["POST"]),
+        Route("/api/campaigns/{id:int}/fill", _wrap(fill_campaign), methods=["POST"]),
+        Route("/api/campaigns/{id:int}/proposal", _wrap(clear_campaign_proposal), methods=["DELETE"]),
         Route("/api/enhance", _wrap(enhance), methods=["POST"]),
         Route("/api/engines", _wrap(list_engines)),
         Route("/api/engines/connect", _wrap(connect_engine), methods=["POST"]),

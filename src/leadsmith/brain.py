@@ -124,7 +124,14 @@ def pitches(text: str, offer: dict[str, object] | None, need: int = 2) -> bool:
 
 
 def account_offer(account: dict | None) -> dict[str, object] | None:
-    """The lead offer for one account: its search brief's goal, else the lead offer in company.md's Offers."""
+    """The lead offer for one account: its campaign's offer, else its search brief's goal, else the lead offer in
+    company.md's Offers."""
+    if (account or {}).get("campaign_id"):
+        from . import campaigns
+
+        from_campaign = campaigns.offer_of(campaigns.get(account["campaign_id"]))
+        if from_campaign:
+            return from_campaign
     found = brief_offer((account or {}).get("brief"))
     if found:
         return found
