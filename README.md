@@ -115,6 +115,23 @@ Every company gets a **Fit** score (how well it matches your ideal customer) and
 
 Use **Find buyers** to describe who you want in plain English, **Add companies** to paste domains, or **Import CSV** to bring your own list. **Sources** shows which discovery plays produced the leads you liked and the replies you got.
 
+### Campaigns
+
+**Campaigns** is for launching one offer to one kind of lead with your own wording. Create a campaign and fill in:
+what you're offering (one sentence), who to find, one or more **first-email angles** (a subject and a body with
+`[blanks]`, plus when each suits), up to two follow-ups, the **proof** you're allowed to cite, the asks you like, subjects
+to avoid, and any rules. Already have a playbook? Paste its text and **Fill the form from this**: an agent suggests the
+fields, you review and change them. **Launch** finds the leads, builds their decks and writes each email in your angles
+(the writer picks the angle that fits each lead and fills the blanks with a real detail, so no two emails are the same).
+Nothing is sent: every email waits in Review. The campaign page shows leads, sent, replies and the reply rate per angle,
+so you can test two audiences or two openings side by side (duplicate a campaign and change one thing).
+
+![Campaigns list: each campaign with its offer, leads, emails to review, sent and replies](docs/screenshots/campaigns-list.png)
+
+![A launched campaign: leads, emails to review, sent and replies, and the reply rate for each first-email angle](docs/screenshots/campaign-results.png)
+
+![The campaign form: first-email angles with a subject and body each, and when each one fits](docs/screenshots/campaign-angles.png)
+
 ### Lead details: research, signals and ideas
 
 Click a company to see the research brief, every signal with its source link, the people found, and the three ideas offered. Mark a lead **Good fit** or **Not a fit**, with a reason if you like. The scout reads these verdicts before every new search and looks for more like your good ones.
@@ -277,6 +294,7 @@ Then ask, for example, *"Use the leadsmith tools: read the business profile, the
 1. **Business profile**: enter your website and click **Draft from website**, then replace the remaining `TODO`s with real details (proof, buyer signals, voice).
 2. **Settings**: connect Gmail. Any personal @gmail.com works. Turn on 2-Step Verification, create an App Password at <https://myaccount.google.com/apppasswords>, paste it, then click **Test connection**. Add your sender name, signature and postal address.
 3. **Leads → Find buyers**: e.g. *"10 seed to Series A fintechs in India hiring their first sales rep"*.
+   Or launch a **Campaign** instead: one offer for one audience, with your own email wording (see *Campaigns* above).
 4. **Review**: edit, **Send test to me**, then **Approve**.
 5. **Outreach**: turn **Sending** on in Settings, then click **Review & send**. Follow-ups go out in the same thread when they're due and stop automatically when someone replies.
 
