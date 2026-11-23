@@ -1899,7 +1899,7 @@ async function campaignEditor(id) {
     if (!launched && !s.leads) return "";
     const stat = (label, value, foot = "") => `<div class="card stat"><div class="label">${label}</div><div class="value">${value}</div>${foot ? `<div class="foot">${foot}</div>` : ""}</div>`;
     const rate = s.sent ? `${Math.round((s.replied / s.sent) * 100)}% of sent` : "";
-    const angles = s.by_angle.length ? `<div class="card" style="margin-top:12px"><div class="card-head">${icon("activity")}Replies by angle</div><div class="table-wrap"><table>
+    const angles = s.by_angle.length ? `<div class="card" style="margin-top:12px"><div class="card-head">${icon("activity")}Replies by angle</div><div class="table-wrap"><table class="grid plain">
         <thead><tr><th>Angle</th><th class="tnum">Sent</th><th class="tnum">Replies</th><th class="tnum">Reply rate</th></tr></thead><tbody>${s.by_angle.map((a) => `<tr><td>${esc(a.angle)}</td><td class="tnum">${a.sent}</td><td class="tnum">${a.replied}</td><td class="tnum">${a.sent ? Math.round((a.replied / a.sent) * 100) : 0}%</td></tr>`).join("")}</tbody></table></div></div>` : "";
     return `<div class="camp-results"><div class="stats">${stat("Leads found", s.leads, plural(s.people, "person", "people"))}${stat("Emails to review", s.to_review, s.approved ? `${s.approved} approved` : "")}${stat("Sent", s.sent)}${stat("Replies", s.replied, rate)}</div>
       <p class="help" style="margin:10px 0 0">${s.opted_out ? plural(s.opted_out, "opt-out") + " · " : ""}${s.bounced ? plural(s.bounced, "bounce") + " · " : ""}${s.meetings ? plural(s.meetings, "meeting") + " · " : ""}Opens aren't counted; replies are what matter. <a href="#/review">Review emails</a></p>${angles}</div>`;
