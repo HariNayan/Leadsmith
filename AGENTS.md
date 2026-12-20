@@ -152,8 +152,10 @@ overwrite user data, decide deliberately whether agents may have it and update `
   (`dashboard._review`), and `mailer.send_approved` holds any approved step-1 email whose deck exists but isn't
   attached, instead of sending it bare. Reason: drafts written before the deck was built kept `attach_deck=0`.
 - Bounce guard: pauses sending when more than 2% of recent emails bounce (min 3 bounces) until the human resumes.
-- Opt-out line plus `List-Unsubscribe` header on every email. Out-of-office and ticket auto-replies do not stop
-  follow-ups; real replies, "no" and "unsubscribe" do.
+- Opt-out line plus `List-Unsubscribe` header on every email. **Any reply stops the follow-ups**: the contact becomes
+  `replied` and queued drafts are cancelled, automatic replies (out of office, tickets, auto-responders) included.
+  Those keep `reply_kind='auto'` so they aren't counted as a person's reply in results; the user can resume from
+  Outreach (`mailer.mark_reply(id, 'auto')`, unsent emails return to Review). "no" and "unsubscribe" also suppress.
 - **Dashboard security (`dashboard.LocalOnly`):** only `127.0.0.1:<port>` / `localhost:<port>` Host headers; every
   non-GET request must carry header `X-Leadsmith-Client: 1`. Keep both when adding routes. Secrets are never sent to
   the browser (`config.public_settings` returns only `is_set`).

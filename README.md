@@ -159,7 +159,7 @@ Put your logo (`logo.png`) and a few images of your work in `~/.leadsmith/portfo
 
 Approved emails go out from your own Gmail, only in business hours in each prospect's time zone, one a minute, within your warm-up limit. Follow-ups reply in the same thread when they're due, and stop by themselves when someone replies. Replies show up inline: "A" marks idea A as picked, and **Draft reply** writes your answer for review.
 
-Out-of-office notes, support-desk tickets and auto-responders aren't replies: the follow-ups carry on, after the return date when the note gives one. If one was read as a reply anyway, **It's a real reply** or **Resume follow-ups** corrects it (resumed emails go back to Review first).
+Any reply stops the follow-ups and marks the person **Replied**, including out-of-office notes, support-desk tickets and auto-responders. An automatic reply is labelled as one and isn't counted as a person's reply in your results. If you want the sequence to go on anyway (say, after their return date), click **Resume follow-ups**: the unsent emails go back to Review first, and nothing is sent until you approve them.
 
 **What works** shows first-email reply rates by how the email opens (the gap, about them, their news), how it ends (is it useful, a call, a first piece), with or without a deck, and by month. Only people count, and a version needs about 150 sends before its rate means much. The writer reads the same numbers.
 
