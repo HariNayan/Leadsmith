@@ -57,7 +57,7 @@ class AutoReplyTests(unittest.TestCase):
             conn.execute("UPDATE contacts SET status = 'contacted' WHERE id = ?", (contact["id"],))
         return contact, second
 
-    def test_out_of_office_keeps_the_sequence_and_waits_for_the_return_date(self):
+    def test_an_out_of_office_reply_marks_the_person_replied_and_stops_the_follow_ups(self):
         contact, second = self._sequence("ooo-co.com", "nia@ooo-co.com")
         back = (date.today() + timedelta(days=5)).strftime("%d %B")
         raw = (f"From: nia@ooo-co.com\r\nSubject: Out of Office: hi\r\nMessage-ID: <a1@x>\r\nAuto-Submitted: auto-replied"
@@ -84,14 +84,24 @@ class AutoReplyTests(unittest.TestCase):
         mine = [r for r in result["replies"] if r["contact_id"] == contact["id"]]
         self.assertEqual(mine[0]["kind"], "auto")
         after = db.get_contact(contact["id"])
-        self.assertEqual(after["status"], "contacted")  # not "replied"
-        self.assertEqual(after["resume_after"], (date.today() + timedelta(days=6)).isoformat())
+        self.assertEqual((after["status"], after["reply_kind"]), ("replied", "auto"))  # any reply counts, automatic or not
+        self.assertIsNone(after["resume_after"])
+        self.assertIn("away until", after["last_reply"])
         with db.connect() as conn:
-            self.assertEqual(db.one(conn.execute("SELECT status FROM drafts WHERE id = ?", (second["id"],)))["status"], "approved")
             draft = db.one(conn.execute("SELECT * FROM drafts WHERE id = ?", (second["id"],)))
-            due, reason, _ = mailer._due(draft, conn)
+            self.assertEqual(draft["status"], "cancelled")  # the queued follow-up is stopped
+            due, reason, _ = mailer._due({**draft, "status": "approved"}, conn)
+            event = db.one(conn.execute("SELECT detail FROM events WHERE type = 'auto_reply' AND contact_id = ?", (contact["id"],)))
         self.assertFalse(due)
-        self.assertIn("out of office", reason)
+        self.assertIn("replied", reason)
+        self.assertIn("follow-ups stopped", event["detail"])
+        # The user can still decide the follow-ups should go on, after the return date the note gives.
+        mailer.mark_reply(contact["id"], "auto")
+        back = db.get_contact(contact["id"])
+        self.assertEqual(back["status"], "contacted")
+        self.assertEqual(back["resume_after"], (date.today() + timedelta(days=6)).isoformat())
+        with db.connect() as conn:
+            self.assertEqual(db.one(conn.execute("SELECT status FROM drafts WHERE id = ?", (second["id"],)))["status"], "draft")
 
     def test_resume_and_real_reply_corrections(self):
         contact, second = self._sequence("ticket-co.com", "sam@ticket-co.com")

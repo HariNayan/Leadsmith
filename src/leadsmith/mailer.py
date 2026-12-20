@@ -568,7 +568,7 @@ def return_date(text: str, today: Any = None) -> Any:
 
 
 def classify_reply(text: str, subject: str = "", auto_header: bool = False) -> str:
-    """'auto' (an out-of-office note, ticket or other automatic answer: the follow-ups carry on), 'optout' (asked to
+    """'auto' (an out-of-office note, ticket or other automatic answer: it still stops the follow-ups), 'optout' (asked to
     stop: never email again), 'not_interested', or 'reply'."""
     body = (text or "").strip()
     bare = re.sub(r"[^a-z ]", "", body.lower()).strip()
@@ -761,36 +761,32 @@ def check_replies(days: int = 14) -> dict[str, Any]:
                 continue  # nothing new since we last looked
             reply_text = _reply_text(imap, latest)
             reply_kind = classify_reply(reply_text, reply_subject, auto_header)
-            if reply_kind == "auto":
-                # Out of office, a ticket, an auto-responder: no person answered. The sequence carries on, after
-                # their return date when the note gives one.
-                resume = resume_date_for(reply_text)
-                with db.connect() as conn:
-                    conn.execute("UPDATE contacts SET last_reply = ?, reply_kind = 'auto', last_reply_id = ?, resume_after = ?,"
-                                 " updated_at = ? WHERE id = ?",
-                                 (reply_text[:2000] or reply_subject or None, reply_msgid or None, resume, db.now(), contact["id"]))
-                db.log_event("auto_reply", (f"automatic answer; follow-ups wait until {resume}" if resume
-                                            else "automatic answer; follow-ups continue"), contact["id"], contact["domain"])
-                replies.append({"contact_id": contact["id"], "email": contact["email"], "kind": "auto", "resume_after": resume,
-                                "name": f"{contact['first_name'] or ''} {contact['last_name'] or ''}".strip(), "picked": None})
-                continue
+            # Any answer stops the sequence, an automatic one (out of office, a ticket, an auto-responder) included:
+            # the person is marked replied and their queued follow-ups are cancelled. An automatic answer is still
+            # recorded as kind "auto", so it isn't counted as a person's reply in the results, and the user can
+            # resume the follow-ups from Outreach.
             with db.connect() as conn:
                 ideas = db.rows(conn.execute(
                     "SELECT id, letter, title FROM ideas WHERE domain = ? ORDER BY letter", (contact["domain"],)
                 ))
-            guess = db.guess_pick(reply_text, ideas)
+            guess = None if reply_kind == "auto" else db.guess_pick(reply_text, ideas)
             stamp = db.now()
             with db.connect() as conn:
                 new_status = {"optout": "unsubscribed", "not_interested": "disqualified"}.get(reply_kind, "replied")
                 conn.execute("UPDATE contacts SET status = ?, last_reply = ?, reply_pick = ?, reply_kind = ?, last_reply_id = ?,"
-                             " updated_at = ? WHERE id = ?",
-                             (new_status, reply_text[:2000] or None, guess["letter"] if guess and reply_kind == "reply" else None,
+                             " resume_after = NULL, updated_at = ? WHERE id = ?",
+                             (new_status, reply_text[:2000] or reply_subject or None,
+                              guess["letter"] if guess and reply_kind == "reply" else None,
                               reply_kind, reply_msgid or None, stamp, contact["id"]))
                 conn.execute("UPDATE accounts SET status = 'replied', updated_at = ? WHERE domain = ?"
                              " AND status = 'contacted'", (stamp, contact["domain"]))
                 conn.execute("UPDATE drafts SET status = 'cancelled', updated_at = ? WHERE contact_id = ?"
                              " AND status IN ('draft', 'approved')", (stamp, contact["id"]))
-            db.log_event("reply", f"{len(found)} message(s) in inbox", contact["id"], contact["domain"])
+            if reply_kind == "auto":
+                db.log_event("auto_reply", "automatic reply (out of office, ticket or auto-responder); marked replied, "
+                                           "follow-ups stopped", contact["id"], contact["domain"])
+            else:
+                db.log_event("reply", f"{len(found)} message(s) in inbox", contact["id"], contact["domain"])
             if reply_kind == "optout":
                 db.suppress(replier, "asked to stop (reply)")
                 if replier != email_lower:  # the person's emails stop too: they all went in one thread
@@ -808,8 +804,8 @@ def check_replies(days: int = 14) -> dict[str, Any]:
             pass
     paused = check_bounce_guard() if bounces else paused_reason()
     return {"replies": replies, "bounces": bounces, "checked": len(contacted), "paused": paused,
-            "note": "Pending follow-ups for people who answered were cancelled. Automatic answers (out of office, "
-                    "tickets) don't count: those follow-ups carry on. Read and answer the replies in Gmail."}
+            "note": "Pending follow-ups for everyone who answered were cancelled, automatic replies (out of office, "
+                    "tickets) included. Read and answer the replies in Gmail."}
 
 
 def mark_reply(contact_id: int, kind: str) -> dict[str, Any]:

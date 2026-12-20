@@ -1466,8 +1466,8 @@ PAGES.outreach = async () => {
     e.currentTarget.disabled = true;
     try {
       const r = await api("/api/replies", { method: "POST", body: {} });
-      const real = r.replies.filter((x) => x.kind !== "auto"), auto = r.replies.length - real.length;
-      toast(`${real.length ? `${plural(real.length, "new reply", "new replies")}: ${real.map((x) => esc(x.name || x.email)).join(", ")}` : "No new replies"}${auto ? `. ${plural(auto, "automatic answer")} (follow-ups carry on)` : ""}${r.bounces?.length ? `. ${plural(r.bounces.length, "bounce")}` : ""}`);
+      const auto = r.replies.filter((x) => x.kind === "auto").length;
+      toast(`${r.replies.length ? `${plural(r.replies.length, "new reply", "new replies")}: ${r.replies.map((x) => esc(x.name || x.email)).join(", ")}${auto ? ` (${auto} automatic; follow-ups stopped)` : ""}` : "No new replies"}${r.bounces?.length ? `. ${plural(r.bounces.length, "bounce")}` : ""}`);
       refreshOverview(); render();
     } catch (err) { fail(err); }
   };
@@ -1556,6 +1556,9 @@ function replyBlock(c, ideas) {
   const guess = !picked && c.reply_pick ? ideas.find((i) => i.letter === c.reply_pick) : null;
   if (c.reply_kind === "optout") return `<div class="reply">${c.last_reply ? `<div class="reply-text">${icon("reply", "sm")}<span>${esc(c.last_reply.slice(0, 200))}</span></div>` : ""}<div class="reply-pick" style="color:var(--red)">${icon("ban", "sm")}Asked to stop: added to your do-not-contact list automatically.</div></div>`;
   if (c.reply_kind === "not_interested") return `<div class="reply">${c.last_reply ? `<div class="reply-text">${icon("reply", "sm")}<span>${esc(c.last_reply.slice(0, 200))}</span></div>` : ""}<div class="reply-pick">${icon("x", "sm")}Not interested: follow-ups stopped.</div></div>`;
+  if (c.reply_kind === "auto" && c.status === "replied") return `<div class="reply">${c.last_reply ? `<div class="reply-text muted">${icon("clock", "sm")}<span>${esc(c.last_reply.slice(0, 160))}${c.last_reply.length > 160 ? "…" : ""}</span></div>` : ""}
+    <div class="reply-pick">${icon("info", "sm")}<span>An automatic reply (out of office or a ticket). Marked as replied and the follow-ups are stopped.</span>
+      <button class="btn sm" data-reply-kind="auto" data-reply-contact="${c.id}" title="The unsent follow-ups go back to Review for you to approve">Resume follow-ups</button></div></div>`;
   if (c.reply_kind === "auto" && c.status !== "replied") return `<div class="reply">${c.last_reply ? `<div class="reply-text muted">${icon("clock", "sm")}<span>${esc(c.last_reply.slice(0, 160))}${c.last_reply.length > 160 ? "…" : ""}</span></div>` : ""}
     <div class="reply-pick">${icon("info", "sm")}<span>Automatic answer (out of office or a ticket), not a person. Follow-ups ${c.resume_after ? `wait until <b>${esc(day(c.resume_after))}</b>` : "carry on"}.</span>
       <button class="btn sm ghost" data-reply-kind="reply" data-reply-contact="${c.id}" title="It was a real person: stop the follow-ups">It's a real reply</button></div></div>`;
