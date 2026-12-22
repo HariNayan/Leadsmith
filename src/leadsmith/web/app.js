@@ -383,7 +383,7 @@ async function refreshOverview() {
     $("#health").innerHTML = [
       `<a href="#/settings"><span class="dot ${c.connected ? "green" : "amber"}"></span>${c.connected ? `${esc(c.label)} connected` : "No agent connected"}</a>`,
       o.mail.paused ? `<a href="#/outreach" title="${esc(o.mail.paused)}"><span class="dot red"></span>Sending paused: bounces</a>`
-        : `<a href="#/settings"><span class="dot ${o.mail.app_password_set ? (o.mail.send_enabled ? "green" : "amber") : "amber"}"></span>${o.mail.app_password_set ? (o.mail.send_enabled ? "Gmail connected · sending on" : "Gmail connected · sending paused") : "Gmail not connected"}</a>`,
+        : `<a href="#/settings"><span class="dot ${o.mail.app_password_set ? (o.mail.send_enabled ? "green" : "amber") : "amber"}"></span>${o.mail.app_password_set ? (o.mail.send_enabled ? "Email connected · sending on" : "Email connected · sending paused") : "Email not connected"}</a>`,
       `<a href="#/business"><span class="dot ${brainOk ? "green" : "amber"}"></span>Profile ${brainOk ? "complete" : "incomplete"}</a>`,
       o.mail.test_recipient ? `<a href="#/settings" title="Every email goes to ${esc(o.mail.test_recipient)}"><span class="dot blue"></span>Test mode on</a>` : "",
     ].join("");
@@ -448,7 +448,7 @@ PAGES.home = async () => {
   const setup = [];
   if (o.engine && !o.engine.connected) setup.push(["zap", "Connect an agent", "Claude Code, Codex, OpenCode or Gemini CLI. Nothing runs until you connect one.", "#/settings"]);
   if (o.brain && !Object.values(o.brain).every((b) => b.complete)) setup.push(["card", "Finish your business profile", "Agents use it to pick targets and write emails.", "#/business"]);
-  if (!o.mail?.app_password_set) setup.push(["mail", "Connect Gmail", "Send approved emails and track replies.", "#/settings"]);
+  if (!o.mail?.app_password_set) setup.push(["mail", "Connect your email", "Send approved emails and track replies.", "#/settings"]);
   setTop("home", "Home");
   main.innerHTML = `<div class="page" style="max-width:1080px">
     <div class="hello"><h1>${greet}</h1><p>${toReview ? `${plural(toReview, "sequence")} ${toReview === 1 ? "is" : "are"} waiting for your review.` : "Tell the agents who you want to reach."}</p></div>
@@ -1390,14 +1390,15 @@ PAGES.outreach = async () => {
   const sentTotal = contacts.reduce((n, c) => n + c.steps.filter((s) => s.status === "sent").length, 0);
   const stages = ["drafted", "contacted", "replied", "meeting", "bounced", "unsubscribed", "disqualified"];
   setTop("send", "Outreach", "", `
-    <button class="btn" id="replies" ${mail.app_password_set ? "" : "disabled"}>${icon("refresh")}Check replies</button>
+    <button class="btn" id="replies" ${mail.app_password_set && !mail.replies_manual ? "" : "disabled"} ${mail.replies_manual ? 'title="Replies are manual: set a person to Replied below"' : ""}>${icon("refresh")}Check replies</button>
     <button class="btn primary" id="send" ${queued && !mail.paused ? "" : "disabled"} ${mail.paused ? 'title="Sending is paused: see the note below"' : ""}>${icon("send")}Review & send</button>`);
   main.innerHTML = `<div class="page">
     <div id="send-progress"></div>
-    ${!mail.app_password_set ? `<div class="callout" style="margin-bottom:16px">${icon("alert")}<div>Connect Gmail in <a href="#/settings">Settings</a> to send from here, or <a href="/api/export/sequences?status=approved">download approved sequences</a> for Instantly, Smartlead or Lemlist.</div></div>`
+    ${!mail.app_password_set ? `<div class="callout" style="margin-bottom:16px">${icon("alert")}<div>Connect your email in <a href="#/settings">Settings</a> to send from here, or <a href="/api/export/sequences?status=approved">download approved sequences</a> for Instantly, Smartlead or Lemlist.</div></div>`
       : !mail.send_enabled ? `<div class="callout" style="margin-bottom:16px">${icon("alert")}<div>Sending is turned off (<code>SEND_ENABLED=false</code> in your Leadsmith .env file).</div></div>` : ""}
     ${mail.paused ? `<div class="callout red" style="margin-bottom:16px">${icon("ban")}<div style="flex:1"><b>Sending is paused.</b> ${esc(mail.paused)} Bounced people are marked <b>Bounced</b> below; fix or remove those addresses first.</div><button class="btn sm" id="resume-send">Resume sending</button></div>`
       : mail.bounces?.bounced ? `<div class="help" style="margin:-4px 0 12px;font-size:12.5px;color:var(--text-2)">${icon("info", "sm")} Bounces in the last two weeks: ${mail.bounces.bounced} of ${mail.bounces.sent} emails (${(mail.bounces.rate * 100).toFixed(1)}%). Sending pauses by itself above 2%.</div>` : ""}
+    ${mail.replies_manual ? `<div class="callout" style="margin-bottom:16px">${icon("alert")}<div><b>Replies are manual.</b> Leadsmith can't read your inbox, so it doesn't see replies or bounces. Before sending follow-ups, set anyone who answered to <b>Replied</b> (or <b>Bounced</b>) below. Automatic follow-ups are off.</div></div>` : ""}
     ${mail.test_recipient ? `<div class="callout blue" style="margin-bottom:16px">${icon("info")}<div><b>Test mode is on.</b> Every email and follow-up goes to ${esc(mail.test_recipient)} instead of the prospect. Clear it in <a href="#/settings">Settings</a> to go live.</div></div>` : ""}
     <div class="stats">
       <div class="card stat"><div class="label">${icon("clock", "sm")}Waiting to send</div><div class="value">${queued}</div><div class="foot">approved emails and follow-ups</div></div>
@@ -1474,7 +1475,7 @@ PAGES.outreach = async () => {
   $("#send").onclick = sendFlow;
   if ($("#resume-send")) $("#resume-send").onclick = () => modal({
     title: "Resume sending?", art: "send", confirm: "Resume",
-    intro: "Only resume once the bounced addresses are fixed or removed. Gmail can suspend a sender whose emails keep bouncing. The bounce count starts again from now.",
+    intro: "Only resume once the bounced addresses are fixed or removed. Email providers can suspend a sender whose emails keep bouncing. The bounce count starts again from now.",
     onConfirm: async () => { await api("/api/send/resume", { method: "POST", body: {} }); toast("Sending resumed."); refreshOverview(); render(); },
   });
   watchSending();
@@ -2075,6 +2076,8 @@ PAGES.settings = async () => {
       <div class="actions">${t.mode === "fixed" ? `<button class="btn sm" data-tpl-edit="${t.step}">${icon("edit", "sm")}Replace</button><button class="btn sm" data-tpl-remove="${t.step}">${icon("x", "sm")}Remove</button>` : ""}</div></div>`).join("");
   const field = (key, extra = "") => {
     const x = f[key];
+    if (!x) return "";  // the page is newer than the running server: restart Leadsmith to get this setting
+    if (x.kind === "choice") return `<label class="field">${esc(x.label)}${x.help ? `<span class="help">${esc(x.help)}</span>` : ""}<select data-key="${key}">${x.options.map(([v, name]) => `<option value="${esc(v)}" ${v === x.value ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>`;
     if (x.kind === "bool") return `<div class="toggle-row"><div><div style="font-weight:500">${esc(x.label)}</div>${x.help ? `<div style="color:var(--text-2);font-size:12.5px">${esc(x.help)}</div>` : ""}</div>
       <label class="switch"><input type="checkbox" data-key="${key}" ${x.value === "true" ? "checked" : ""} aria-label="${esc(x.label)}"><span></span></label></div>`;
     if (x.kind === "textarea") return `<label class="field">${esc(x.label)}${x.help ? `<span class="help">${esc(x.help)}</span>` : ""}<textarea rows="3" data-key="${key}">${esc(x.value)}</textarea></label>`;
@@ -2089,8 +2092,8 @@ PAGES.settings = async () => {
       `${engineCards(s.engines, s.engine)}
        ${modelPicker(s.engine, f.AGENT_MODEL.value)}
        ${field("USE_SUBAGENTS")}`)}
-    ${set("Gmail", "",
-      `${field("GMAIL_ADDRESS")}${field("GMAIL_APP_PASSWORD", 'autocomplete="new-password"')}
+    ${set("Email account", "",
+      `${field("MAIL_PROVIDER")}${field("REPLY_CHECK")}${field("GMAIL_ADDRESS")}${field("GMAIL_APP_PASSWORD", 'autocomplete="new-password"')}
        <div class="actions"><button class="btn sm" id="test-gmail">${icon("refresh", "sm")}Test connection</button><span id="gmail-result" style="color:var(--text-2);font-size:12.5px"></span></div>`)}
     ${set("Sending", "", `${field("TEST_RECIPIENT", 'placeholder="you+test@gmail.com"')}${field("ALLOW_GUESSED_EMAILS")}${field("AUTO_FOLLOWUPS")}${field("DAILY_SEND_LIMIT")}${field("WARMUP")}${field("WARMUP_START")}${field("WARMUP_STEP")}${field("SEND_GAP_SECONDS")}${field("SEND_HOURS", 'placeholder="9-17"')}${field("SEND_WEEKDAYS_ONLY")}${field("PROSPECT_TIMEZONE")}`)}
     ${set("Signature", "", `${field("SENDER_NAME")}${field("SENDER_SIGNATURE")}${field("POSTAL_ADDRESS")}${field("OPT_OUT_LINE")}`)}
@@ -2145,7 +2148,7 @@ PAGES.settings = async () => {
   $("#test-gmail").onclick = async () => {
     // Save a changed address or app password first: the test reads the saved settings.
     const body = {};
-    ["GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"].forEach((key) => {
+    ["MAIL_PROVIDER", "REPLY_CHECK", "GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"].forEach((key) => {
       const el = $(`[data-key="${key}"]`);
       if (el && el.value !== el.dataset.orig) body[key] = el.value;
     });
@@ -2157,8 +2160,8 @@ PAGES.settings = async () => {
         refreshOverview();
       }
       const r = await api("/api/settings/test-gmail", { method: "POST", body: {} });
-      const msg = r.result === "ok" ? "Connected" : r.result === "not configured" ? "Enter your Gmail address and app password first."
-        : /535|Username and Password not accepted|BadCredentials/i.test(r.result) ? "Google rejected the login. Use a 16-letter app password, not your normal Gmail password."
+      const msg = r.result === "ok" ? "Connected" : r.result === "not configured" ? "Enter your email address and app password first."
+        : /535|Username and Password not accepted|BadCredentials|AUTHENTICATIONFAILED|Invalid credentials/i.test(r.result) && !/IMAP/.test(r.result) ? "The login was rejected. Check the email provider, and use an app password, not your normal password."
         : r.result;
       $("#gmail-result").textContent = msg;
       $("#gmail-result").style.color = r.result === "ok" ? "var(--green)" : "var(--red)";

@@ -923,6 +923,10 @@ async def put_settings(request: Request) -> Response:
                 value = str(max(0, int(value)))
             except (TypeError, ValueError):
                 raise ApiError(f"{config.SETTINGS[key][0]} must be a number.")
+        if key == "MAIL_PROVIDER" and value not in config.MAIL_PROVIDERS:
+            raise ApiError(f"Choose an email provider from the list: {', '.join(config.MAIL_PROVIDERS)}.")
+        if key == "REPLY_CHECK" and value not in ("auto", "manual"):
+            raise ApiError("Replies must be auto or manual.")
         if key == "EMAIL_STYLE" and value not in ("idea_menu", "personal_pitch"):
             raise ApiError("Email style must be idea_menu or personal_pitch.")
         if key == "EMAIL_ASK" and value not in lint.ASKS:
@@ -1031,7 +1035,9 @@ async def _scheduler_loop() -> None:
     await asyncio.sleep(5 * 60)
     while True:
         status = mailer.mail_status()
-        if config.get_bool("AUTO_FOLLOWUPS", True) and status["send_enabled"] and status["app_password_set"]:
+        # Never automatic when replies are manual: nothing would stop a follow-up to someone who already answered.
+        if (config.get_bool("AUTO_FOLLOWUPS", True) and status["send_enabled"] and status["app_password_set"]
+                and not status["replies_manual"]):
             try:
                 found = await asyncio.to_thread(mailer.check_replies, 14)
                 sent = await asyncio.to_thread(mailer.send_approved, 25, False, True, AUTO_MAX_OVERDUE_DAYS)
@@ -1119,7 +1125,7 @@ def create_app(port: int = 4600):
         with db.connect() as conn:  # a send interrupted mid-way goes back to the queue for you to check
             stuck = conn.execute("UPDATE drafts SET status = 'approved' WHERE status = 'sending'").rowcount
         if stuck:
-            db.log_event("recovered", f"{stuck} interrupted send(s) back in the queue; check Gmail Sent before sending again")
+            db.log_event("recovered", f"{stuck} interrupted send(s) back in the queue; check your Sent folder before sending again")
         task = asyncio.create_task(_scheduler_loop())
         try:
             yield

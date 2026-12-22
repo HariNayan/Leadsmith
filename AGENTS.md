@@ -145,7 +145,10 @@ overwrite user data, decide deliberately whether agents may have it and update `
 
 - Only drafts with status `approved` are sent, one claim at a time (`_claim`, `_SEND_LOCK`).
 - Sending needs Gmail connected, `SEND_ENABLED=true`, a passing reply check first, no bounce pause, and daily budget
-  left (`DAILY_SEND_LIMIT` + warm-up). `TEST_RECIPIENT` redirects every email to the tester and tags `[TEST]`.
+  left (`DAILY_SEND_LIMIT` + warm-up). **Exception, chosen by the owner:** `REPLY_CHECK=manual` (for a mailbox with
+  no IMAP, such as Zoho's free plan) skips the inbox check; the user then marks replies and bounces by hand on
+  Outreach, `check_replies` returns an empty "manual" result, and the scheduler never sends automatic follow-ups.
+  The default stays `auto`. `TEST_RECIPIENT` redirects every email to the tester and tags `[TEST]`.
 - Skipped automatically: replied / bounced / unsubscribed / disqualified contacts, suppressed emails or domains,
   invalid, guessed (unless allowed), recruiting inboxes, outside the prospect's sending hours.
 - **A first email carries its deck.** Approving a step-1 email auto-ticks `attach_deck` when a PDF deck exists
@@ -179,7 +182,7 @@ the "no approve/send, no shell, no file write" guarantees.
 
 ## 10. Settings (config.SETTINGS -> `~/.leadsmith/.env`)
 
-Gmail: `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, `SENDER_NAME`, `SENDER_SIGNATURE`, `POSTAL_ADDRESS`, `OPT_OUT_LINE`.
+Mail: `MAIL_PROVIDER` (`config.MAIL_PROVIDERS`: Gmail or Zoho; the `GMAIL_` keys serve both), `REPLY_CHECK` (`auto` | `manual`), `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, `SENDER_NAME`, `SENDER_SIGNATURE`, `POSTAL_ADDRESS`, `OPT_OUT_LINE`.
 Sending: `SEND_ENABLED`, `DAILY_SEND_LIMIT` (code default 25), `WARMUP` / `WARMUP_START` / `WARMUP_STEP`,
 `SEND_GAP_SECONDS`, `SEND_HOURS` ("9-17" in the prospect's time), `SEND_WEEKDAYS_ONLY`, `PROSPECT_TIMEZONE`,
 `AUTO_FOLLOWUPS`, `ALLOW_GUESSED_EMAILS`, `TEST_RECIPIENT`. Runtime-written: `SEND_PAUSED`, `SEND_RESUMED_AT`.

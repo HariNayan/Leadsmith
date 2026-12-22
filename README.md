@@ -292,7 +292,7 @@ Then ask, for example, *"Use the leadsmith tools: read the business profile, the
 ## First run (10 minutes)
 
 1. **Business profile**: enter your website and click **Draft from website**, then replace the remaining `TODO`s with real details (proof, buyer signals, voice).
-2. **Settings**: connect Gmail. Any personal @gmail.com works. Turn on 2-Step Verification, create an App Password at <https://myaccount.google.com/apppasswords>, paste it, then click **Test connection**. Add your sender name, signature and postal address.
+2. **Settings**: connect your email: Gmail or Zoho (pick it under **Email provider**). Any personal @gmail.com works. Turn on 2-Step Verification, create an App Password at <https://myaccount.google.com/apppasswords>, paste it, then click **Test connection**. Add your sender name, signature and postal address.
 3. **Leads → Find buyers**: e.g. *"10 seed to Series A fintechs in India hiring their first sales rep"*.
    Or launch a **Campaign** instead: one offer for one audience, with your own email wording (see *Campaigns* above).
 4. **Review**: edit, **Send test to me**, then **Approve**.

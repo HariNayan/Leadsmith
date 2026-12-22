@@ -619,5 +619,60 @@ class DeckTests(unittest.TestCase):
             self.assertIsNone(self.decks.usable_accent(colour), colour)
 
 
+class MailProviderTests(unittest.TestCase):
+    def test_gmail_is_the_default_and_zoho_uses_its_own_servers(self):
+        with mock.patch.dict(os.environ, {"MAIL_PROVIDER": ""}):
+            self.assertEqual(mailer.mail_hosts()[1:], ("smtp.gmail.com", "imap.gmail.com"))
+        with mock.patch.dict(os.environ, {"MAIL_PROVIDER": "zoho_in"}):
+            self.assertEqual(mailer.mail_hosts()[1:], ("smtppro.zoho.in", "imappro.zoho.in"))
+
+    def test_the_connection_test_checks_sending_and_reading_on_the_chosen_provider(self):
+        env = {"MAIL_PROVIDER": "zoho_in", "GMAIL_ADDRESS": "a@own.example", "GMAIL_APP_PASSWORD": "abcd efgh ijkl"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(mailer.smtplib, "SMTP_SSL") as smtp, \
+                mock.patch.object(mailer.imaplib, "IMAP4_SSL") as imap:
+            self.assertEqual(mailer.test_login(), "ok")
+            self.assertEqual(smtp.call_args.args[0], "smtppro.zoho.in")
+            self.assertEqual(imap.call_args.args[0], "imappro.zoho.in")
+            imap.return_value.login.side_effect = mailer.imaplib.IMAP4.error("IMAP access is disabled")
+            self.assertIn("reading replies", mailer.test_login())
+
+
+class ManualRepliesTests(unittest.TestCase):
+    """Zoho without IMAP: the user marks replies by hand, and nothing reads the inbox."""
+    ENV = {"REPLY_CHECK": "manual", "MAIL_PROVIDER": "zoho_in_free", "GMAIL_ADDRESS": "a@own.example",
+           "GMAIL_APP_PASSWORD": "abcd efgh ijkl", "SEND_ENABLED": "true"}
+
+    def test_default_is_automatic_and_manual_is_reported(self):
+        with mock.patch.dict(os.environ, {"REPLY_CHECK": ""}):
+            self.assertFalse(mailer.replies_manual())
+            self.assertFalse(mailer.mail_status()["replies_manual"])
+        with mock.patch.dict(os.environ, self.ENV):
+            self.assertTrue(mailer.mail_status()["replies_manual"])
+
+    def test_connection_test_needs_only_sending_and_never_opens_the_inbox(self):
+        with mock.patch.dict(os.environ, self.ENV), mock.patch.object(mailer.smtplib, "SMTP_SSL"), \
+                mock.patch.object(mailer.imaplib, "IMAP4_SSL") as imap:
+            self.assertEqual(mailer.test_login(), "ok")
+            imap.assert_not_called()
+
+    def test_check_replies_does_not_touch_the_inbox(self):
+        with mock.patch.dict(os.environ, self.ENV), mock.patch.object(mailer.imaplib, "IMAP4_SSL") as imap:
+            found = mailer.check_replies(14)
+        imap.assert_not_called()
+        self.assertTrue(found["manual"])
+        self.assertEqual(found["replies"], [])
+
+    def test_a_send_doesnt_wait_for_an_inbox_check(self):
+        with mock.patch.dict(os.environ, self.ENV), mock.patch.object(mailer.smtplib, "SMTP_SSL"), \
+                mock.patch.object(mailer, "check_replies", side_effect=AssertionError("must not read the inbox")):
+            report = mailer.send_approved(5, dry_run=False)
+        self.assertNotIn("Couldn't check your inbox", report.get("error", ""))
+
+    def test_the_scheduler_never_sends_follow_ups_on_its_own(self):
+        import inspect
+        from leadsmith import dashboard
+        self.assertIn('not status["replies_manual"]', inspect.getsource(dashboard._scheduler_loop))
+
+
 if __name__ == "__main__":
     unittest.main()

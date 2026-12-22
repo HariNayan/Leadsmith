@@ -53,12 +53,30 @@ EXPORT_DIR = HOME / "exports"
 DECK_DIR = HOME / "decks"
 TEMPLATES = Path(__file__).parent / "templates"
 
-# key -> (label, kind, default, help). kind: text | secret | bool | int | textarea
+# Mailboxes Leadsmith can send from and read: key -> (label, SMTP host (SSL, port 465), IMAP host (SSL)).
+# Zoho's "pro" hosts are for paid plans on your own domain (free organisations use the plain ones); .in is India.
+MAIL_PROVIDERS: dict[str, tuple[str, str, str]] = {
+    "gmail": ("Gmail", "smtp.gmail.com", "imap.gmail.com"),
+    "zoho_in": ("Zoho, paid plan, own domain (India, .in)", "smtppro.zoho.in", "imappro.zoho.in"),
+    "zoho_com": ("Zoho, paid plan, own domain (.com)", "smtppro.zoho.com", "imappro.zoho.com"),
+    "zoho_in_free": ("Zoho, free plan or @zohomail (India, .in)", "smtp.zoho.in", "imap.zoho.in"),
+    "zoho_com_free": ("Zoho, free plan or @zohomail (.com)", "smtp.zoho.com", "imap.zoho.com"),
+}
+
+# key -> (label, kind, default, help). kind: text | secret | bool | int | textarea | choice
 SETTINGS: dict[str, tuple[str, str, str, str]] = {
-    "GMAIL_ADDRESS": ("Gmail address", "text", "",
+    "MAIL_PROVIDER": ("Email provider", "choice", "gmail",
+                      "Where this address's mail is hosted. For Zoho, turn on IMAP access in Zoho Mail settings."),
+    "REPLY_CHECK": ("Replies", "choice", "auto",
+                    "Automatic: Leadsmith reads your inbox and stops follow-ups when someone answers. "
+                    "Manual: for a mailbox that can't be read (Zoho without IMAP). You mark each reply and bounce "
+                    "yourself on Outreach, and automatic follow-ups stay off."),
+    # The GMAIL_ names are kept for every provider so existing .env files keep working.
+    "GMAIL_ADDRESS": ("Email address", "text", "",
                       ""),
-    "GMAIL_APP_PASSWORD": ("Gmail app password", "secret", "",
-                           "Create one at myaccount.google.com/apppasswords (needs 2-Step Verification)."),
+    "GMAIL_APP_PASSWORD": ("App password", "secret", "",
+                           "Gmail: create one at myaccount.google.com/apppasswords (needs 2-Step Verification). "
+                           "Zoho: an application-specific password from your Zoho account's Security page."),
     "SENDER_NAME": ("Sender name", "text", "", ""),
     "SENDER_SIGNATURE": ("Signature", "textarea", "", ""),
     "POSTAL_ADDRESS": ("Postal address", "text", "", ""),
@@ -221,4 +239,6 @@ def public_settings() -> dict[str, dict[str, object]]:
             "value": "" if kind == "secret" else value.replace("\\n", "\n"),
             "is_set": bool(os.environ.get(key, "").strip()),
         }
+    out["MAIL_PROVIDER"]["options"] = [[key, hosts[0]] for key, hosts in MAIL_PROVIDERS.items()]
+    out["REPLY_CHECK"]["options"] = [["auto", "Automatic (Leadsmith reads my inbox)"], ["manual", "Manual (I mark replies myself)"]]
     return out

@@ -1,4 +1,4 @@
-"""Send approved drafts through your own Gmail, and detect replies.
+"""Send approved drafts through your own mailbox (Gmail or Zoho), and detect replies.
 
 Safety rails, all on by default:
 - only drafts a human approved (status 'approved') are ever sent
@@ -24,8 +24,19 @@ from typing import Any
 
 from . import config, db, decks, lint, schedule
 
-SMTP_HOST, SMTP_PORT = "smtp.gmail.com", 465
-IMAP_HOST = "imap.gmail.com"
+SMTP_PORT = 465
+
+
+def mail_hosts() -> tuple[str, str, str]:
+    """(label, SMTP host, IMAP host) of the provider chosen in Settings; Gmail when unset or unknown."""
+    key = (config.get("MAIL_PROVIDER") or "gmail").strip().lower()
+    return config.MAIL_PROVIDERS.get(key, config.MAIL_PROVIDERS["gmail"])
+
+
+def replies_manual() -> bool:
+    """Manual replies: the mailbox can't be read (Zoho without IMAP), so the user marks replies and bounces."""
+    return (config.get("REPLY_CHECK") or "auto").strip().lower() == "manual"
+
 
 
 BOUNCE_LIMIT = 0.02       # above 2% of recent emails bouncing, inbox providers start distrusting the sender
@@ -63,7 +74,7 @@ def check_bounce_guard() -> str | None:
     if not health["over"]:
         return None
     reason = (f"{health['bounced']} of the last {health['sent']} emails bounced ({health['rate']:.1%}, above "
-              f"{BOUNCE_LIMIT:.0%}). Sending is paused so your Gmail keeps its reputation. Check the bounced addresses, "
+              f"{BOUNCE_LIMIT:.0%}). Sending is paused so your mailbox keeps its reputation. Check the bounced addresses, "
               "then resume.")
     config.save_env({"SEND_PAUSED": reason})
     db.log_event("send_paused", reason)
@@ -85,6 +96,7 @@ def mail_status() -> dict[str, Any]:
         "gmail_address": config.get("GMAIL_ADDRESS"),
         "app_password_set": bool(config.get("GMAIL_APP_PASSWORD")),
         "send_enabled": config.get_bool("SEND_ENABLED"),
+        "replies_manual": replies_manual(),
         "daily_limit": limit["today"],
         "daily_limit_max": limit["max"],
         "warmup": limit["warmup"],
@@ -318,7 +330,7 @@ def send_approved(limit: int = 10, dry_run: bool = True, followups_only: bool = 
     if not dry_run and not status["send_enabled"]:
         return {"sent": [], "error": f"Sending is turned off (SEND_ENABLED=false in {config.ENV_FILE}). Nothing was sent."}
     if live and not (status["gmail_address"] and status["app_password_set"]):
-        return {"sent": [], "error": "Connect Gmail in Settings first. Nothing was sent."}
+        return {"sent": [], "error": "Connect your email in Settings first. Nothing was sent."}
     # Only real sends need the lock. A preview never sends or claims anything, so it must work even while a
     # batch is going out (one email a minute) or automatic follow-ups are sending.
     held = False
@@ -332,13 +344,16 @@ def send_approved(limit: int = 10, dry_run: bool = True, followups_only: bool = 
         if not live and (PROGRESS.get("running") or _SEND_LOCK.locked()):
             report["note"] = "A batch is sending right now. Anything it hasn't sent yet is shown here too."
         # Never follow up someone who answered while the dashboard was closed.
-        if status["app_password_set"] and (live or dry_run):
+        if replies_manual():
+            report["note"] = ("Replies are manual: Leadsmith can't see your inbox. Mark anyone who answered "
+                              "as Replied on Outreach before sending follow-ups.")
+        elif status["app_password_set"] and (live or dry_run):
             try:
                 found = check_replies(30)
                 report["replies_found"] = len(found.get("replies", []))
             except Exception as exc:  # noqa: BLE001 - a failed check must block live sends, not crash
                 if live:
-                    return {**report, "error": f"Couldn't check Gmail for replies first, so nothing was sent: {exc}"}
+                    return {**report, "error": f"Couldn't check your inbox for replies first, so nothing was sent: {exc}"}
         if live and check_bounce_guard():
             return {**report, "error": f"Sending is paused: {paused_reason()} Nothing was sent.", "paused": paused_reason()}
         budget = max(0, status["daily_limit"] - sent_today())
@@ -434,7 +449,7 @@ def send_approved(limit: int = 10, dry_run: bool = True, followups_only: bool = 
                     continue
                 try:
                     # A fresh connection per email: a long, spaced-out batch never hits an idle timeout.
-                    with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ssl.create_default_context(), timeout=30) as server:
+                    with smtplib.SMTP_SSL(mail_hosts()[1], SMTP_PORT, context=ssl.create_default_context(), timeout=30) as server:
                         server.login(config.get("GMAIL_ADDRESS") or "", (config.get("GMAIL_APP_PASSWORD") or "").replace(" ", ""))
                         server.send_message(msg)
                 except (smtplib.SMTPException, OSError) as exc:
@@ -471,7 +486,7 @@ def send_test(draft_id: int) -> dict[str, Any]:
     """Send one draft to your own inbox, exactly as the prospect would see it."""
     address, password = config.get("GMAIL_ADDRESS"), config.get("GMAIL_APP_PASSWORD")
     if not (address and password):
-        return {"error": "Add your Gmail address and app password in Settings first."}
+        return {"error": "Add your email address and app password in Settings first."}
     with db.connect() as conn:
         draft = db.one(conn.execute("SELECT * FROM drafts WHERE id = ?", (draft_id,)))
         if not draft:
@@ -490,11 +505,11 @@ def send_test(draft_id: int) -> dict[str, Any]:
     for header in ("In-Reply-To", "References"):
         del msg[header]
     try:
-        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ssl.create_default_context(), timeout=30) as server:
+        with smtplib.SMTP_SSL(mail_hosts()[1], SMTP_PORT, context=ssl.create_default_context(), timeout=30) as server:
             server.login(address, password.replace(" ", ""))
             server.send_message(msg)
     except (smtplib.SMTPException, OSError) as exc:
-        return {"error": f"Gmail refused the login or message: {exc}"}
+        return {"error": f"{mail_hosts()[0]} refused the login or message: {exc}"}
     return {"sent_to": address, "subject": msg["Subject"]}
 
 
@@ -690,6 +705,9 @@ def _messages_by_sender(imap: imaplib.IMAP4_SSL, since: str) -> dict[str, list[b
 
 
 def check_replies(days: int = 14) -> dict[str, Any]:
+    if replies_manual():
+        return {"replies": [], "bounces": [], "checked": 0, "manual": True,
+                "note": "Replies are set to manual, so your inbox isn't read. Mark replies and bounces on Outreach."}
     address, password = config.get("GMAIL_ADDRESS"), config.get("GMAIL_APP_PASSWORD")
     if not (address and password):
         return {"error": f"Set GMAIL_ADDRESS and GMAIL_APP_PASSWORD in {config.ENV_FILE} first."}
@@ -702,7 +720,7 @@ def check_replies(days: int = 14) -> dict[str, Any]:
         return {"replies": [], "bounces": [], "checked": 0}
     since = (datetime.now() - timedelta(days=days)).strftime("%d-%b-%Y")
     replies, bounces = [], []
-    imap = imaplib.IMAP4_SSL(IMAP_HOST)
+    imap = imaplib.IMAP4_SSL(mail_hosts()[2])
     try:
         imap.login(address, password.replace(" ", ""))
         imap.select("INBOX", readonly=True)
@@ -805,7 +823,7 @@ def check_replies(days: int = 14) -> dict[str, Any]:
     paused = check_bounce_guard() if bounces else paused_reason()
     return {"replies": replies, "bounces": bounces, "checked": len(contacted), "paused": paused,
             "note": "Pending follow-ups for everyone who answered were cancelled, automatic replies (out of office, "
-                    "tickets) included. Read and answer the replies in Gmail."}
+                    "tickets) included. Read and answer the replies in your inbox."}
 
 
 def mark_reply(contact_id: int, kind: str) -> dict[str, Any]:
@@ -843,8 +861,20 @@ def test_login() -> str:
     if not (address and password):
         return "not configured"
     try:
-        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ssl.create_default_context(), timeout=20) as server:
+        with smtplib.SMTP_SSL(mail_hosts()[1], SMTP_PORT, context=ssl.create_default_context(), timeout=20) as server:
             server.login(address, password.replace(" ", ""))
-        return "ok"
     except (smtplib.SMTPException, OSError) as exc:
         return f"failed: {exc}"
+    if replies_manual():
+        return "ok"  # sending works; replies are marked by hand, so the inbox isn't read
+    # Reading matters as much as sending: without it replies go unseen and nothing is sent. Zoho turns IMAP off
+    # by default, so a login that only sends must not read as connected.
+    try:
+        imap = imaplib.IMAP4_SSL(mail_hosts()[2], timeout=20)
+        try:
+            imap.login(address, password.replace(" ", ""))
+        finally:
+            imap.logout()
+    except (imaplib.IMAP4.error, OSError) as exc:
+        return f"failed: sending works, but reading replies (IMAP) doesn't: {exc}"
+    return "ok"

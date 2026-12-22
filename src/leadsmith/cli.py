@@ -72,7 +72,7 @@ def _doctor() -> int:
     print("\nDecks:")
     print(f"  PDF renderer     {decks.find_browser() or 'not found (decks saved as HTML)'}")
 
-    print("\nGmail:")
+    print(f"\nEmail ({mailer.mail_hosts()[0]}):")
     status = mailer.mail_status()
     print(f"  address          {status['gmail_address'] or 'not set'}")
     print(f"  login            {mailer.test_login()}")
